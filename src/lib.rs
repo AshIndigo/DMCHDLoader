@@ -1,4 +1,5 @@
 mod config;
+pub mod hook;
 mod status;
 
 use crate::status::STATUS;
@@ -66,25 +67,7 @@ pub extern "system" fn DllMain(
                     randomizer_utilities::setup_logger("dmc_mod_loader");
                     match game.get_current_version() {
                         Ok(version_info) => {
-                            if !version_info.valid_for_use {
-                                determine_error_message(&version_info);
-                            }
-                            let mod_list = game.identify_mods();
-                            load_mods(&mod_list);
-                            let status = LoaderStatus {
-                                game_information: version_info,
-                                mod_information: mod_list,
-                            };
-                            STATUS.set(status).unwrap();
-                            let name = CString::new(format!("{game}_randomizer.dll"));
-                            if let Err(err) = unsafe {
-                                LoadLibraryA(PCSTR::from_raw(name.unwrap().as_ptr() as *const u8))
-                            } {
-                                log::error!("Failed to load randomizer for {}: {}", game, err);
-                                log::warn!(
-                                    "This is safe to ignore if the relevant randomizer is not installed or does not exist"
-                                )
-                            }
+                            hook::wait_for_init(version_info);
                         }
                         Err(err) => {
                             log::error!("{}", err);
@@ -102,6 +85,25 @@ pub extern "system" fn DllMain(
         _ => {}
     }
     BOOL(1)
+}
+
+pub fn load_relevant_files(version_information: VersionInformation) {
+    let game = version_information.game_type;
+    let mod_list = game.identify_mods();
+    load_mods(&mod_list);
+    let status = LoaderStatus {
+        game_information: version_information,
+        mod_information: mod_list,
+    };
+    STATUS.set(status).unwrap();
+    let name = CString::new(format!("{game}_randomizer.dll"));
+    if let Err(err) = unsafe { LoadLibraryA(PCSTR::from_raw(name.unwrap().as_ptr() as *const u8)) }
+    {
+        log::error!("Failed to load randomizer for {}: {}", game, err);
+        log::warn!(
+            "This is safe to ignore if the relevant randomizer is not installed or does not exist"
+        )
+    }
 }
 
 fn load_mods(mod_list: &[VersionInformation]) {
@@ -139,12 +141,7 @@ fn should_load(version_info: &VersionInformation) -> bool {
 
 fn determine_error_message(ver_info: &VersionInformation) -> String {
     match ver_info.mod_type {
-        None => {
-            format!(
-                "{} is not suitable for randomizer use, please re-patch",
-                ver_info.description
-            )
-        }
+        None => "Unknown Mod".to_string(),
         Some(mod_type) => match mod_type {
             Mod::Eva | Mod::Lucia | Mod::Mary => format!(
                 "Current DDMK Version: ({}) is not 2.7.3",
